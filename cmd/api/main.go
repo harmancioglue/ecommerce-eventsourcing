@@ -1,0 +1,86 @@
+package main
+
+import (
+	"context"
+	"log"
+	"os"
+	"os/signal"
+	"syscall"
+	"time"
+
+	"harmancioglue/ecommerce-eventsourcing/internal/cart/command"
+	"harmancioglue/ecommerce-eventsourcing/internal/cart/query"
+	"harmancioglue/ecommerce-eventsourcing/internal/cart/query/readmodel"
+	httpserver "harmancioglue/ecommerce-eventsourcing/internal/platform/http"
+	"harmancioglue/ecommerce-eventsourcing/internal/platform/http/handlers"
+	"harmancioglue/ecommerce-eventsourcing/internal/shared/eventstore"
+)
+
+func main() {
+	log.Println("Starting Event Sourcing + CQRS E-Commerce API...")
+
+	// Initialize Event Store
+	eventStore := eventstore.NewInMemoryEventStore()
+	log.Println("✅ Event Store initialized")
+
+	// Initialize Read Model
+	cartReadModel := readmodel.NewCartReadModel()
+	log.Println("✅ Cart Read Model initialized")
+
+	// TODO: Connect Read Model to Event Store (event projections)
+	// For now, we'll simulate events manually in testing
+
+	// Initialize CQRS Handlers
+	commandHandler := command.NewCartCommandHandler(eventStore)
+	queryHandler := query.NewCartQueryHandler(cartReadModel)
+	log.Println("✅ Command & Query Handlers initialized")
+
+	// Initialize HTTP Handlers
+	cartHandlers := handlers.NewCartHandlers(commandHandler, queryHandler)
+	log.Println("✅ HTTP Handlers initialized")
+
+	// Initialize HTTP Server
+	server := httpserver.NewServer(cartHandlers)
+	log.Println("✅ HTTP Server initialized")
+
+	// Start server in goroutine
+	go func() {
+		port := getPort()
+		log.Printf("🚀 Server starting on port %s", port)
+		log.Printf("🔗 Health check: http://localhost:%s/health", port)
+		log.Printf("📚 API endpoints:")
+		log.Printf("   POST   http://localhost:%s/api/v1/cart/add-product", port)
+		log.Printf("   DELETE http://localhost:%s/api/v1/cart/remove-product", port)
+		log.Printf("   DELETE http://localhost:%s/api/v1/cart/clear", port)
+		log.Printf("   GET    http://localhost:%s/api/v1/cart/{customerID}", port)
+		log.Printf("   GET    http://localhost:%s/api/v1/cart/stats/active-count", port)
+
+		if err := server.Start(port); err != nil {
+			log.Fatalf("❌ Server failed to start: %v", err)
+		}
+	}()
+
+	// Graceful shutdown
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	<-quit
+
+	log.Println("🛑 Shutting down server...")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := server.Shutdown(ctx); err != nil {
+		log.Fatalf("❌ Server forced to shutdown: %v", err)
+	}
+
+	log.Println("✅ Server exited gracefully")
+}
+
+func getPort() string {
+	port := os.Getenv("PORT")
+	if port == "" {
+		port = "8080"
+	}
+	return port
+}
