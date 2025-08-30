@@ -4,12 +4,14 @@ import (
 	"context"
 	"errors"
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/domain"
+	"harmancioglue/ecommerce-eventsourcing/internal/cart/query/projection"
 	shareddomain "harmancioglue/ecommerce-eventsourcing/internal/shared/domain"
 	"harmancioglue/ecommerce-eventsourcing/internal/shared/eventstore"
 )
 
 type CartCommandHandler struct {
 	eventStore eventstore.EventStore
+	projection *projection.CartProjection
 }
 
 type AddProductToCartCommand struct {
@@ -56,7 +58,14 @@ func (h *CartCommandHandler) AddProductToCart(ctx context.Context, cmd AddProduc
 		return err
 	}
 
-	return h.eventStore.SaveEvent(ctx, baseEvent)
+	// Save event to EventStore
+	err = h.eventStore.SaveEvent(ctx, baseEvent)
+	if err != nil {
+		return err
+	}
+
+	// Project event to ReadModel
+	return h.projection.ProjectLatestEvent(ctx, shareddomain.AggregateID(cmd.CustomerID))
 }
 
 func (h *CartCommandHandler) RemoveProductFromCart(ctx context.Context, cmd RemoveProductFromCartCommand) error {
@@ -77,7 +86,14 @@ func (h *CartCommandHandler) RemoveProductFromCart(ctx context.Context, cmd Remo
 		return err
 	}
 
-	return h.eventStore.SaveEvent(ctx, event)
+	// Save event to EventStore
+	err = h.eventStore.SaveEvent(ctx, event)
+	if err != nil {
+		return err
+	}
+
+	// Project event to ReadModel
+	return h.projection.ProjectLatestEvent(ctx, shareddomain.AggregateID(cmd.CustomerID))
 }
 
 func (h *CartCommandHandler) ClearCart(ctx context.Context, cmd ClearCartCommand) error {
@@ -91,11 +107,19 @@ func (h *CartCommandHandler) ClearCart(ctx context.Context, cmd ClearCartCommand
 		return err
 	}
 
-	return h.eventStore.SaveEvent(ctx, event)
+	// Save event to EventStore
+	err = h.eventStore.SaveEvent(ctx, event)
+	if err != nil {
+		return err
+	}
+
+	// Project event to ReadModel
+	return h.projection.ProjectLatestEvent(ctx, shareddomain.AggregateID(cmd.CustomerID))
 }
 
-func NewCartCommandHandler(eventStore eventstore.EventStore) *CartCommandHandler {
+func NewCartCommandHandler(eventStore eventstore.EventStore, projection *projection.CartProjection) *CartCommandHandler {
 	return &CartCommandHandler{
 		eventStore: eventStore,
+		projection: projection,
 	}
 }

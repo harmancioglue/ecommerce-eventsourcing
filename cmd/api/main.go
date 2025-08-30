@@ -10,6 +10,7 @@ import (
 
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/command"
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/query"
+	"harmancioglue/ecommerce-eventsourcing/internal/cart/query/projection"
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/query/readmodel"
 	httpserver "harmancioglue/ecommerce-eventsourcing/internal/platform/http"
 	"harmancioglue/ecommerce-eventsourcing/internal/platform/http/handlers"
@@ -27,11 +28,12 @@ func main() {
 	cartReadModel := readmodel.NewCartReadModel()
 	log.Println("✅ Cart Read Model initialized")
 
-	// TODO: Connect Read Model to Event Store (event projections)
-	// For now, we'll simulate events manually in testing
+	// Initialize Projection (connects Write ↔ Read)
+	cartProjection := projection.NewCartProjection(eventStore, cartReadModel)
+	log.Println("✅ Cart Projection initialized")
 
 	// Initialize CQRS Handlers
-	commandHandler := command.NewCartCommandHandler(eventStore)
+	commandHandler := command.NewCartCommandHandler(eventStore, cartProjection)
 	queryHandler := query.NewCartQueryHandler(cartReadModel)
 	log.Println("✅ Command & Query Handlers initialized")
 
