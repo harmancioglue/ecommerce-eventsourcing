@@ -63,3 +63,8 @@ func (s *Server) Start(port string) error {
 func (s *Server) Shutdown(ctx context.Context) error {
 	return s.app.Shutdown()
 }
+
+// GetApp returns the underlying fiber app for testing
+func (s *Server) GetApp() *fiber.App {
+	return s.app
+}
