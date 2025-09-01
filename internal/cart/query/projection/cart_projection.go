@@ -62,3 +62,16 @@ func (p *CartProjection) ProjectLatestEvent(ctx context.Context, customerID shar
 	lastEvent := events[len(events)-1]
 	return p.applyEventToReadModel(ctx, lastEvent)
 }
+
+// Event Bus Handler Functions (EventBus compatible signatures)
+func (p *CartProjection) HandleProductAddedEvent(ctx context.Context, event shareddomain.Event) error {
+	return p.cartReadModel.HandleProductAdded(ctx, event)
+}
+
+func (p *CartProjection) HandleProductRemovedEvent(ctx context.Context, event shareddomain.Event) error {
+	return p.cartReadModel.HandleProductRemoved(ctx, event)
+}
+
+func (p *CartProjection) HandleCartClearedEvent(ctx context.Context, event shareddomain.Event) error {
+	return p.cartReadModel.HandleCartCleared(ctx, event)
+}

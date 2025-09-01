@@ -4,14 +4,14 @@ import (
 	"context"
 	"errors"
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/domain"
-	"harmancioglue/ecommerce-eventsourcing/internal/cart/query/projection"
 	shareddomain "harmancioglue/ecommerce-eventsourcing/internal/shared/domain"
+	"harmancioglue/ecommerce-eventsourcing/internal/shared/eventbus"
 	"harmancioglue/ecommerce-eventsourcing/internal/shared/eventstore"
 )
 
 type CartCommandHandler struct {
 	eventStore eventstore.EventStore
-	projection *projection.CartProjection
+	eventBus   eventbus.EventBus
 }
 
 type AddProductToCartCommand struct {
@@ -64,8 +64,8 @@ func (h *CartCommandHandler) AddProductToCart(ctx context.Context, cmd AddProduc
 		return err
 	}
 
-	// Project event to ReadModel
-	return h.projection.ProjectLatestEvent(ctx, shareddomain.AggregateID(cmd.CustomerID))
+	// Publish event to EventBus (async processing)
+	return h.eventBus.Publish(ctx, baseEvent)
 }
 
 func (h *CartCommandHandler) RemoveProductFromCart(ctx context.Context, cmd RemoveProductFromCartCommand) error {
@@ -92,8 +92,8 @@ func (h *CartCommandHandler) RemoveProductFromCart(ctx context.Context, cmd Remo
 		return err
 	}
 
-	// Project event to ReadModel
-	return h.projection.ProjectLatestEvent(ctx, shareddomain.AggregateID(cmd.CustomerID))
+	// Publish event to EventBus (async processing)
+	return h.eventBus.Publish(ctx, event)
 }
 
 func (h *CartCommandHandler) ClearCart(ctx context.Context, cmd ClearCartCommand) error {
@@ -113,13 +113,13 @@ func (h *CartCommandHandler) ClearCart(ctx context.Context, cmd ClearCartCommand
 		return err
 	}
 
-	// Project event to ReadModel
-	return h.projection.ProjectLatestEvent(ctx, shareddomain.AggregateID(cmd.CustomerID))
+	// Publish event to EventBus (async processing)
+	return h.eventBus.Publish(ctx, event)
 }
 
-func NewCartCommandHandler(eventStore eventstore.EventStore, projection *projection.CartProjection) *CartCommandHandler {
+func NewCartCommandHandler(eventStore eventstore.EventStore, eventBus eventbus.EventBus) *CartCommandHandler {
 	return &CartCommandHandler{
 		eventStore: eventStore,
-		projection: projection,
+		eventBus:   eventBus,
 	}
 }

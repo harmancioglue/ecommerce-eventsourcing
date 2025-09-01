@@ -14,6 +14,7 @@ import (
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/query/readmodel"
 	httpserver "harmancioglue/ecommerce-eventsourcing/internal/platform/http"
 	"harmancioglue/ecommerce-eventsourcing/internal/platform/http/handlers"
+	"harmancioglue/ecommerce-eventsourcing/internal/shared/eventbus"
 	"harmancioglue/ecommerce-eventsourcing/internal/shared/eventstore"
 )
 
@@ -28,12 +29,27 @@ func main() {
 	cartReadModel := readmodel.NewCartReadModel()
 	log.Println("✅ Cart Read Model initialized")
 
+	// Initialize EventBus
+	eventBus := eventbus.NewInMemoryEventBus()
+	log.Println("✅ Event Bus initialized")
+
 	// Initialize Projection (connects Write ↔ Read)
 	cartProjection := projection.NewCartProjection(eventStore, cartReadModel)
 	log.Println("✅ Cart Projection initialized")
 
+	// Subscribe projection to events (Event Handlers)
+	eventBus.Subscribe("cart.ProductAddedToCart", cartProjection.HandleProductAddedEvent)
+	eventBus.Subscribe("cart.ProductRemovedFromCart", cartProjection.HandleProductRemovedEvent)
+	eventBus.Subscribe("cart.CartCleared", cartProjection.HandleCartClearedEvent)
+	log.Println("✅ Event subscriptions configured")
+
+	// Start EventBus
+	ctx := context.Background()
+	eventBus.Start(ctx)
+	log.Println("✅ Event Bus started")
+
 	// Initialize CQRS Handlers
-	commandHandler := command.NewCartCommandHandler(eventStore, cartProjection)
+	commandHandler := command.NewCartCommandHandler(eventStore, eventBus)
 	queryHandler := query.NewCartQueryHandler(cartReadModel)
 	log.Println("✅ Command & Query Handlers initialized")
 
@@ -72,6 +88,13 @@ func main() {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
+	// Stop EventBus
+	if err := eventBus.Stop(ctx); err != nil {
+		log.Printf("⚠️  EventBus stop error: %v", err)
+	}
+	log.Println("✅ Event Bus stopped")
+
+	// Stop HTTP Server
 	if err := server.Shutdown(ctx); err != nil {
 		log.Fatalf("❌ Server forced to shutdown: %v", err)
 	}
