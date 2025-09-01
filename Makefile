@@ -97,7 +97,36 @@ clean: ## Clean build artifacts
 	@rm -f coverage.out coverage.html
 	@echo "✅ Clean complete"
 
-# Database (for future PostgreSQL integration)
+# Database migration targets
+migrate-up: build-migrate ## Run database migrations
+	@echo "⬆️  Running database migrations..."
+	@./bin/migrate -action=up
+
+migrate-down: build-migrate ## Rollback database migrations  
+	@echo "⬇️  Rolling back database migrations..."
+	@./bin/migrate -action=down
+
+migrate-status: build-migrate ## Check migration status
+	@echo "📋 Checking migration status..."
+	@./bin/migrate -action=status
+
+build-migrate: ## Build migration tool
+	@echo "🔨 Building migration tool..."
+	@go build -o bin/migrate cmd/migrate/main.go
+
+setup-dev-db: ## Setup development database
+	@echo "🗄️  Setting up development database..."
+	@./scripts/setup-dev-db.sh
+
+run-dev: build ## Run in development mode (in-memory)
+	@echo "🚀 Running application in development mode..."
+	@ENVIRONMENT=development ./bin/api
+
+run-prod: build ## Run in production mode (PostgreSQL)
+	@echo "🚀 Running application in production mode..."
+	@ENVIRONMENT=production ./bin/api
+
+# Database containers (Docker)  
 db-up: ## Start database containers
 	@echo "🗄️ Starting database..."
 	@docker-compose -f deployments/docker/docker-compose.yml up -d postgres redis

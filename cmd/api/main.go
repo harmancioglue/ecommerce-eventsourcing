@@ -8,73 +8,133 @@ import (
 	"syscall"
 	"time"
 
+	"go.uber.org/zap"
+
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/command"
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/query"
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/query/projection"
 	"harmancioglue/ecommerce-eventsourcing/internal/cart/query/readmodel"
 	httpserver "harmancioglue/ecommerce-eventsourcing/internal/platform/http"
 	"harmancioglue/ecommerce-eventsourcing/internal/platform/http/handlers"
+	"harmancioglue/ecommerce-eventsourcing/internal/shared/config"
+	"harmancioglue/ecommerce-eventsourcing/internal/shared/database"
 	"harmancioglue/ecommerce-eventsourcing/internal/shared/eventbus"
 	"harmancioglue/ecommerce-eventsourcing/internal/shared/eventstore"
 )
 
 func main() {
-	log.Println("Starting Event Sourcing + CQRS E-Commerce API...")
+	// Initialize logger
+	logger, err := zap.NewProduction()
+	if err != nil {
+		log.Fatalf("Failed to initialize logger: %v", err)
+	}
+	defer logger.Sync()
 
-	// Initialize Event Store
-	eventStore := eventstore.NewInMemoryEventStore()
-	log.Println("✅ Event Store initialized")
+	logger.Info("🚀 Starting Event Sourcing + CQRS E-Commerce API...")
+
+	// Load configuration
+	cfg := config.LoadConfig()
+	logger.Info("📋 Configuration loaded",
+		zap.String("environment", cfg.Environment),
+		zap.String("port", cfg.Server.Port),
+		zap.Bool("is_production", cfg.IsProduction()),
+	)
+
+	ctx := context.Background()
+
+	// Initialize Event Store based on environment
+	var eventStore eventstore.EnhancedEventStore
+	var dbCleanup func() // Keep reference for cleanup
+
+	if cfg.IsProduction() {
+		// Production: Use PostgreSQL
+		logger.Info("🗄️  Initializing PostgreSQL Event Store...")
+
+		// Create database factory
+		dbFactory := database.NewFactory(cfg, logger)
+
+		// Create connection pool
+		pool, err := dbFactory.CreatePostgreSQLPool(ctx)
+		if err != nil {
+			logger.Fatal("❌ Failed to create PostgreSQL pool", zap.Error(err))
+		}
+
+		// Set cleanup function
+		dbCleanup = func() {
+			pool.Close()
+			logger.Info("✅ Database connection pool closed")
+		}
+
+		// Run migrations
+		migrationManager := database.NewMigrationManager(cfg, logger)
+		if err := migrationManager.RunMigrations(ctx); err != nil {
+			logger.Fatal("❌ Failed to run migrations", zap.Error(err))
+		}
+		logger.Info("✅ Database migrations completed")
+
+		// Create PostgreSQL event store
+		eventStore = eventstore.NewPostgreSQLEventStore(pool)
+		logger.Info("✅ PostgreSQL Event Store initialized")
+
+		// Log connection pool stats
+		dbFactory.LogPoolStats(pool)
+	} else {
+		// Development: Use In-Memory
+		logger.Info("💾 Using In-Memory Event Store (Development Mode)")
+		eventStore = eventstore.NewEnhancedInMemoryEventStore()
+		logger.Info("✅ In-Memory Event Store initialized")
+		dbCleanup = func() {} // No cleanup needed for in-memory
+	}
 
 	// Initialize Read Model
 	cartReadModel := readmodel.NewCartReadModel()
-	log.Println("✅ Cart Read Model initialized")
+	logger.Info("✅ Cart Read Model initialized")
 
 	// Initialize EventBus
 	eventBus := eventbus.NewInMemoryEventBus()
-	log.Println("✅ Event Bus initialized")
+	logger.Info("✅ Event Bus initialized")
 
 	// Initialize Projection (connects Write ↔ Read)
 	cartProjection := projection.NewCartProjection(eventStore, cartReadModel)
-	log.Println("✅ Cart Projection initialized")
+	logger.Info("✅ Cart Projection initialized")
 
 	// Subscribe projection to events (Event Handlers)
 	eventBus.Subscribe("cart.ProductAddedToCart", cartProjection.HandleProductAddedEvent)
 	eventBus.Subscribe("cart.ProductRemovedFromCart", cartProjection.HandleProductRemovedEvent)
 	eventBus.Subscribe("cart.CartCleared", cartProjection.HandleCartClearedEvent)
-	log.Println("✅ Event subscriptions configured")
+	logger.Info("✅ Event subscriptions configured")
 
 	// Start EventBus
-	ctx := context.Background()
 	eventBus.Start(ctx)
-	log.Println("✅ Event Bus started")
+	logger.Info("✅ Event Bus started")
 
 	// Initialize CQRS Handlers
 	commandHandler := command.NewCartCommandHandler(eventStore, eventBus)
 	queryHandler := query.NewCartQueryHandler(cartReadModel)
-	log.Println("✅ Command & Query Handlers initialized")
+	logger.Info("✅ Command & Query Handlers initialized")
 
 	// Initialize HTTP Handlers
 	cartHandlers := handlers.NewCartHandlers(commandHandler, queryHandler)
-	log.Println("✅ HTTP Handlers initialized")
+	logger.Info("✅ HTTP Handlers initialized")
 
 	// Initialize HTTP Server
 	server := httpserver.NewServer(cartHandlers)
-	log.Println("✅ HTTP Server initialized")
+	logger.Info("✅ HTTP Server initialized")
 
 	// Start server in goroutine
 	go func() {
-		port := getPort()
-		log.Printf("🚀 Server starting on port %s", port)
-		log.Printf("🔗 Health check: http://localhost:%s/health", port)
-		log.Printf("📚 API endpoints:")
-		log.Printf("   POST   http://localhost:%s/api/v1/cart/add-product", port)
-		log.Printf("   DELETE http://localhost:%s/api/v1/cart/remove-product", port)
-		log.Printf("   DELETE http://localhost:%s/api/v1/cart/clear", port)
-		log.Printf("   GET    http://localhost:%s/api/v1/cart/{customerID}", port)
-		log.Printf("   GET    http://localhost:%s/api/v1/cart/stats/active-count", port)
+		port := cfg.Server.Port
+		logger.Info("🚀 Server starting", zap.String("port", port))
+		logger.Info("🔗 Health check", zap.String("url", "http://localhost:"+port+"/health"))
+		logger.Info("📚 API endpoints:")
+		logger.Info("   POST", zap.String("url", "http://localhost:"+port+"/api/v1/cart/add-product"))
+		logger.Info("   DELETE", zap.String("url", "http://localhost:"+port+"/api/v1/cart/remove-product"))
+		logger.Info("   DELETE", zap.String("url", "http://localhost:"+port+"/api/v1/cart/clear"))
+		logger.Info("   GET", zap.String("url", "http://localhost:"+port+"/api/v1/cart/{customerID}"))
+		logger.Info("   GET", zap.String("url", "http://localhost:"+port+"/api/v1/cart/stats/active-count"))
 
 		if err := server.Start(port); err != nil {
-			log.Fatalf("❌ Server failed to start: %v", err)
+			logger.Fatal("❌ Server failed to start", zap.Error(err))
 		}
 	}()
 
@@ -83,29 +143,29 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Println("🛑 Shutting down server...")
+	logger.Info("🛑 Shutting down server...")
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
 	// Stop EventBus
-	if err := eventBus.Stop(ctx); err != nil {
-		log.Printf("⚠️  EventBus stop error: %v", err)
+	if err := eventBus.Stop(shutdownCtx); err != nil {
+		logger.Error("⚠️  EventBus stop error", zap.Error(err))
 	}
-	log.Println("✅ Event Bus stopped")
+	logger.Info("✅ Event Bus stopped")
 
 	// Stop HTTP Server
-	if err := server.Shutdown(ctx); err != nil {
-		log.Fatalf("❌ Server forced to shutdown: %v", err)
+	if err := server.Shutdown(shutdownCtx); err != nil {
+		logger.Error("❌ Server shutdown error", zap.Error(err))
 	}
 
-	log.Println("✅ Server exited gracefully")
+	// Close Event Store
+	eventStore.Close()
+
+	// Close database resources
+	dbCleanup()
+
+	logger.Info("✅ Server exited gracefully")
 }
 
-func getPort() string {
-	port := os.Getenv("PORT")
-	if port == "" {
-		port = "8080"
-	}
-	return port
-}
+// getPort function is now handled by config package
